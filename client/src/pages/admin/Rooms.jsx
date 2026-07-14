@@ -19,6 +19,15 @@ const emptyForm = {
   equipmentIds: [],
 };
 
+const DEFAULT_FIXED_EQUIPMENT_NAMES = new Set([
+  "Tableau + feutres",
+  "Climatisation",
+  "Écran mural",
+  "Prises électriques",
+  "Estrade",
+  "Vidéoprojecteur fixé au plafond",
+]);
+
 function Rooms() {
   const [rooms, setRooms] = useState([]);
   const [fixedEquipments, setFixedEquipments] = useState([]);
@@ -34,6 +43,8 @@ function Rooms() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [deletingEquipmentId, setDeletingEquipmentId] =
+    useState(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -243,6 +254,78 @@ function Rooms() {
         caughtError?.message ??
           "Impossible d’ajouter cet équipement."
       );
+    }
+  }
+
+  async function deleteFixedEquipment(equipment) {
+    if (DEFAULT_FIXED_EQUIPMENT_NAMES.has(equipment.name)) {
+      setError(
+        "Les équipements fixes par défaut ne peuvent pas être supprimés."
+      );
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Supprimer définitivement l’équipement « ${equipment.name} » ? Il sera également retiré de toutes les salles.`
+    );
+
+    if (!confirmed) return;
+
+    setError("");
+    setMessage("");
+    setDeletingEquipmentId(equipment.id);
+
+    try {
+      await verifyAdmin();
+
+      const { error: deleteLinksError } = await supabase
+        .from("room_fixed_equipments")
+        .delete()
+        .eq("fixed_equipment_id", equipment.id);
+
+      if (deleteLinksError) {
+        throw deleteLinksError;
+      }
+
+      const { error: deleteEquipmentError } = await supabase
+        .from("fixed_equipments")
+        .delete()
+        .eq("id", equipment.id);
+
+      if (deleteEquipmentError) {
+        throw deleteEquipmentError;
+      }
+
+      setFixedEquipments((current) =>
+        current.filter((item) => item.id !== equipment.id)
+      );
+
+      setRoomEquipmentLinks((current) =>
+        current.filter(
+          (link) => link.fixed_equipment_id !== equipment.id
+        )
+      );
+
+      setForm((current) => ({
+        ...current,
+        equipmentIds: current.equipmentIds.filter(
+          (id) => id !== equipment.id
+        ),
+      }));
+
+      setMessage(`L’équipement « ${equipment.name} » a été supprimé.`);
+    } catch (caughtError) {
+      console.error(
+        "Erreur suppression équipement fixe :",
+        caughtError
+      );
+
+      setError(
+        caughtError?.message ??
+          "Impossible de supprimer cet équipement."
+      );
+    } finally {
+      setDeletingEquipmentId(null);
     }
   }
 
@@ -721,25 +804,57 @@ function Rooms() {
                 <div className="mt-3 flex flex-wrap gap-2">
                   {fixedEquipments.map((equipment) => {
                     const selected =
-                      form.equipmentIds.includes(
-                        equipment.id
+                      form.equipmentIds.includes(equipment.id);
+                    const isDefaultEquipment =
+                      DEFAULT_FIXED_EQUIPMENT_NAMES.has(
+                        equipment.name
                       );
+                    const isDeleting =
+                      deletingEquipmentId === equipment.id;
 
                     return (
-                      <button
+                      <div
                         key={equipment.id}
-                        type="button"
-                        onClick={() =>
-                          toggleEquipment(equipment.id)
-                        }
-                        className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
+                        className={`inline-flex items-center overflow-hidden rounded-full text-sm font-semibold transition ${
                           selected
                             ? "bg-[#0057B8] text-white"
                             : "bg-slate-100 text-slate-600"
                         }`}
                       >
-                        {equipment.name}
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            toggleEquipment(equipment.id)
+                          }
+                          disabled={isDeleting}
+                          className="px-4 py-2 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {equipment.name}
+                        </button>
+
+                        {!isDefaultEquipment && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              deleteFixedEquipment(equipment)
+                            }
+                            disabled={isDeleting}
+                            className={`mr-1 flex h-7 w-7 items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                              selected
+                                ? "bg-white/15 text-white hover:bg-white/25"
+                                : "bg-white text-red-500 shadow-sm hover:bg-red-50"
+                            }`}
+                            aria-label={`Supprimer ${equipment.name}`}
+                            title={`Supprimer ${equipment.name}`}
+                          >
+                            {isDeleting ? (
+                              <span className="text-[10px]">…</span>
+                            ) : (
+                              <X size={14} />
+                            )}
+                          </button>
+                        )}
+                      </div>
                     );
                   })}
                 </div>
